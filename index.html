@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Room booking</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%231d4a43'/><rect x='4' y='5' width='8' height='6' fill='%23fff'/></svg>">
+<style>
+:root {
+  --wall: #dfe7e6; --plate: #1d4a43; --paper: #ffffff; --ink: #14302c;
+  --soft: #4c6560; --line: #bccbc8; --free: #1b7048; --free-bg: #e4f4ea;
+  --busy: #a3283a;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--wall); color: var(--ink);
+  font: 16px/1.45 "Avenir Next", Avenir, "Segoe UI", "Helvetica Neue", sans-serif; }
+main { max-width: 1240px; margin: 0 auto; padding: 32px 24px 130px; }
+h1 { font-size: 34px; line-height: 1.15; font-weight: 600; margin: 0 0 24px; }
+button, input { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid #e0a100; outline-offset: 2px; }
+
+.controls { display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: end; margin-bottom: 20px; }
+.controls label { display: block; font-size: 14px; color: var(--soft); margin-bottom: 4px; }
+.days { display: flex; gap: 6px; }
+.controls input, .days button { height: 44px; border: 1px solid var(--soft);
+  background: var(--paper); border-radius: 4px; padding: 0 12px; }
+.days button { cursor: pointer; }
+#people { width: 88px; }
+
+.board { overflow-x: auto; background: var(--paper); border-radius: 6px; }
+table { border-collapse: separate; border-spacing: 0; width: 100%; }
+thead th { font-weight: 500; font-size: 14px; color: var(--soft); text-align: left;
+  padding: 12px 4px 8px 8px; }
+tbody th { position: sticky; left: 0; z-index: 1; width: 214px; min-width: 214px;
+  background: var(--plate); color: #fff; text-align: left; font-weight: 500;
+  padding: 14px 16px; border-bottom: 1px solid #3a6a62; }
+thead th:first-child { position: sticky; left: 0; z-index: 1; background: var(--paper); padding-left: 16px; }
+.sign { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.number { display: block; font-size: 32px; line-height: 1; font-weight: 600; }
+.seats { display: block; font-size: 14px; margin-top: 6px; }
+.sign svg { flex: none; }
+td { padding: 4px; border-bottom: 1px solid var(--line); min-width: 74px; }
+tr:last-child th, tr:last-child td { border-bottom: 0; }
+.slot { width: 100%; height: 72px; border-radius: 4px; border: 1px solid transparent;
+  font-size: 14px; font-weight: 500; cursor: pointer; padding: 0; }
+.free { background: var(--free-bg); color: var(--free); }
+.free:hover { border-color: var(--free); }
+.busy { background: var(--busy); color: #fff; }
+.slot[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--paper), 0 0 0 5px var(--ink); }
+.slot:disabled { background: none; color: var(--soft); cursor: default; border-color: transparent; }
+.busy:disabled { background: #ecdfe1; color: #7c3a45; }
+
+.bar { position: fixed; inset: auto 0 0 0; background: var(--paper);
+  border-top: 2px solid var(--ink); z-index: 5; }
+.bar > div { max-width: 1240px; margin: 0 auto; padding: 16px 24px; min-height: 80px;
+  display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; }
+#message { margin: 0; font-size: 18px; }
+#message.error { color: var(--busy); }
+.actions { display: flex; gap: 10px; }
+.actions button { height: 46px; padding: 0 20px; border-radius: 4px; border: 1px solid var(--ink);
+  background: var(--paper); font-weight: 600; cursor: pointer; }
+.actions .book { background: var(--free); border-color: var(--free); color: #fff; }
+.actions .cancel { background: var(--busy); border-color: var(--busy); color: #fff; }
+.actions button:disabled { opacity: .6; cursor: default; }
+
+@media (max-width: 640px) {
+  main { padding: 20px 12px 170px; }
+  h1 { font-size: 28px; }
+  tbody th { width: 104px; min-width: 104px; padding: 12px 10px; }
+  .number { font-size: 26px; }
+  .sign svg { display: none; }
+  .bar > div { padding: 12px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <h1>Book a meeting room</h1>
+  <div class="controls">
+    <div>
+      <label for="day">Day</label>
+      <div class="days">
+        <button type="button" id="prev" aria-label="Previous day">&#8249;</button>
+        <input type="date" id="day" required>
+        <button type="button" id="next" aria-label="Next day">&#8250;</button>
+      </div>
+    </div>
+    <div>
+      <label for="people">People</label>
+      <input type="number" id="people" min="1" value="1">
+    </div>
+  </div>
+  <div class="board"><table>
+    <thead><tr id="hours"></tr></thead>
+    <tbody id="rooms"></tbody>
+  </table></div>
+</main>
+<section class="bar" aria-label="Your selection"><div>
+  <p id="message" role="status"></p>
+  <div class="actions" id="actions"></div>
+</div></section>
+
+<script>
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, "0");
+const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const span = h => `${pad(h)}:00 to ${pad((h + 1) % 24)}:00`;
+const HINT = "Pick a free hour to book it, or a booked hour to cancel it.";
+
+let rooms = [], bookings = [], selected = null, working = false;
+let lastDrawn = "", offline = false;
+
+function el(tag, props = {}, ...kids) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...kids);
+  return node;
+}
+
+function say(text, isError = false) {
+  if ($("message").textContent !== text) $("message").textContent = text;
+  $("message").classList.toggle("error", isError);
+}
+
+// A small plan of the room: a table with one dot per seat.
+function plan(seats) {
+  const top = Math.ceil(seats / 2), w = Math.max(top * 11 + 4, 30);
+  const dots = Array.from({length: seats}, (_, i) => {
+    const row = i < top ? 0 : 1, n = row ? seats - top : top;
+    const x = w / 2 + ((row ? i - top : i) - (n - 1) / 2) * 11;
+    return `<circle cx="${x}" cy="${row ? 34 : 4}" r="3.5"/>`;
+  }).join("");
+  const box = el("span");
+  box.innerHTML = `<svg width="${w}" height="38" fill="#cfe3de" aria-hidden="true">` +
+    `<rect x="2" y="11" width="${w - 4}" height="16" rx="2"/>${dots}</svg>`;
+  return box.firstChild;
+}
+
+const bookingAt = (room, hour) => bookings.find(b => b.room_id === room && b.hour === hour);
+
+function draw() {
+  const day = $("day").value, now = new Date(), today = iso(now);
+  const people = Math.max(1, Number($("people").value) || 1);
+  const key = JSON.stringify([rooms, bookings, selected, day, people, today, now.getHours()]);
+  if (key === lastDrawn) return;
+  lastDrawn = key;
+  const focused = document.activeElement?.dataset?.slot;
+
+  // Office hours, stretched if Claude booked something outside them.
+  const booked = bookings.map(b => b.hour);
+  const from = Math.min(8, ...booked), to = Math.max(18, ...booked);
+  const hours = Array.from({length: to - from + 1}, (_, i) => from + i);
+  $("hours").replaceChildren(el("th", {scope: "col", textContent: "Room"}),
+    ...hours.map(h => el("th", {scope: "col", textContent: `${pad(h)}:00`})));
+
+  $("rooms").replaceChildren(...rooms.map(room => {
+    const small = room.seats < people;
+    const head = el("th", {scope: "row"}, el("div", {className: "sign"},
+      el("div", {},
+        el("span", {className: "number", textContent: room.name.replace(/^Room /, "")}),
+        el("span", {className: "seats", textContent: `${room.seats} seats`})),
+      plan(room.seats)));
+    return el("tr", {}, head, ...hours.map(hour => {
+      const booking = bookingAt(room.id, hour);
+      const past = day < today || (day === today && hour < now.getHours());
+      const text = booking ? "Booked" : past ? "Past" : small ? "Too small" : "Free";
+      const button = el("button", {type: "button", textContent: text,
+        className: `slot ${booking ? "busy" : "free"}`,
+        disabled: past || (small && !booking),
+        onclick: () => { selected = {room: room.id, hour}; draw(); showSelection(); }});
+      button.dataset.slot = `${room.id}-${hour}`;
+      button.setAttribute("aria-label", `${room.name}, ${span(hour)}, ${text}`);
+      button.setAttribute("aria-pressed", selected?.room === room.id && selected.hour === hour);
+      return el("td", {}, button);
+    }));
+  }));
+  if (focused) document.querySelector(`[data-slot="${focused}"]`)?.focus();
+}
+
+function clearSelection(text = HINT, isError = false) {
+  selected = null;
+  $("actions").replaceChildren();
+  say(text, isError);
+  draw();
+}
+
+function showSelection() {
+  const room = rooms.find(r => r.id === selected.room), hour = selected.hour;
+  const day = $("day").value, booking = bookingAt(room.id, hour);
+  const date = new Date(`${day}T00:00`).toLocaleDateString(undefined,
+    {weekday: "long", day: "numeric", month: "long"});
+  const what = `${room.name}, ${date}, ${span(hour)}`;
+  say(booking ? `${what} is booked.` : what);
+  $("actions").replaceChildren(
+    el("button", {type: "button", textContent: booking ? "Keep booking" : "Clear",
+      onclick: () => clearSelection()}),
+    booking
+      ? el("button", {type: "button", className: "cancel", textContent: "Cancel booking",
+          onclick: () => send(`/bookings/${booking.id}`, {method: "DELETE"},
+            `Booking cancelled: ${what}.`)})
+      : el("button", {type: "button", className: "book", textContent: "Book room",
+          onclick: () => send("/bookings", {method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({room_id: room.id, day, hour})}, `Room booked: ${what}.`)}));
+}
+
+async function send(url, options, success) {
+  if (working) return;
+  working = true;
+  document.querySelectorAll("#actions button").forEach(b => b.disabled = true);
+  let text = success, isError = true;
+  try {
+    const res = await fetch(url, options);
+    if (res.ok) isError = false;
+    else if (res.status === 409) text = "Someone else just booked that hour. Pick another free hour.";
+    else if (res.status === 404) text = "That booking no longer exists. It may already be cancelled.";
+    else text = `The change wasn't saved (error ${res.status}). Try again.`;
+  } catch {
+    text = "Can't reach the booking API. Check that booking_api.py is running, then check the board.";
+  }
+  working = false;
+  clearSelection(text, isError);
+  await refresh();
+}
+
+async function refresh() {
+  const day = $("day").value;
+  if (!day || working) return;
+  try {
+    const [r, b] = await Promise.all([fetch("/rooms"),
+      fetch(`/bookings?day=${encodeURIComponent(day)}`)]);
+    if (!r.ok || !b.ok) throw new Error("bad response");
+    const data = [await r.json(), await b.json()];
+    if (day !== $("day").value || working) return;  // a newer request will draw
+    const before = selected && bookingAt(selected.room, selected.hour)?.id;
+    [rooms, bookings] = data;
+    if (offline) { offline = false; if (!selected) say(HINT); }
+    draw();
+    // If the chosen hour changed meanwhile (Claude booked it, say), update the bar.
+    if (selected && bookingAt(selected.room, selected.hour)?.id !== before) showSelection();
+  } catch {
+    offline = true;
+    say("Can't reach the booking API. Start it with: python booking_api.py", true);
+  }
+}
+
+function changeDay(step) {
+  if (step) {
+    const d = new Date(`${$("day").value || iso(new Date())}T00:00`);
+    d.setDate(d.getDate() + step);
+    $("day").value = iso(d);
+  }
+  bookings = [];
+  clearSelection();
+  refresh();
+}
+
+$("day").value = iso(new Date());
+$("prev").onclick = () => changeDay(-1);
+$("next").onclick = () => changeDay(1);
+$("day").onchange = () => changeDay(0);
+$("people").oninput = () => clearSelection();
+say(HINT);
+refresh();
+setInterval(refresh, 3000);  // bookings Claude makes show up here by themselves
+</script>
+</body>
+</html>

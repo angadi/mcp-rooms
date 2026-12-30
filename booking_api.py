@@ -1,10 +1,13 @@
 """Local stand-in for the lesson's fictional booking API (data is in memory).
 
 Run it with:  python booking_api.py
+Then open http://127.0.0.1:8900 for the booking page.
 """
+from pathlib import Path
+
 import uvicorn
 from starlette.applications import Starlette
-from starlette.responses import JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
 ROOMS = [
@@ -14,6 +17,11 @@ ROOMS = [
 ]
 bookings: list[dict] = []
 next_id = 1
+
+
+async def booking_page(request):
+    return FileResponse(Path(__file__).with_name("index.html"),
+                        headers={"Cache-Control": "no-cache"})
 
 
 async def list_rooms(request):
@@ -48,6 +56,7 @@ async def cancel_booking(request):
 
 
 app = Starlette(routes=[
+    Route("/", booking_page),
     Route("/rooms", list_rooms),
     Route("/bookings", list_bookings),
     Route("/bookings", add_booking, methods=["POST"]),
