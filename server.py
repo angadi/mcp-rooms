@@ -1,4 +1,4 @@
-"""MCP server: two tools, one per task, on top of the booking API."""
+"""MCP server: four tools, one per task, on top of the booking API."""
 import asyncio
 import logging
 import os
@@ -91,6 +91,67 @@ async def book_room(room_id: int, day: date, hour: Hour) -> dict:
     log.info("booked room %s on %s at %s", room_id, day, hour)
     return {"booking_id": res.json()["id"], "room_id": room_id,
             "day": day.isoformat(), "hour": hour}
+
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=True))
+async def find_bookings(day: date) -> dict:
+    """List the bookings on one day, with each booking's id, room and hour.
+
+    Use this to see what is booked, or to get a booking_id for cancel_booking.
+    """
+    try:
+        rooms_res, bookings_res = await asyncio.gather(
+            api.get("/rooms"),
+            api.get("/bookings", params={"day": day.isoformat()}),
+        )
+        rooms_res.raise_for_status()
+        bookings_res.raise_for_status()
+    except httpx2.HTTPError as exc:
+        log.warning("listing bookings failed: %s", exc)
+        raise ToolError("Couldn't reach the booking system. Nothing was changed; "
+                        "it is safe to try again.") from exc
+
+    names = {r["id"]: r["name"] for r in rooms_res.json()}
+    return {
+        "bookings": [
+            {"booking_id": b["id"], "room": names.get(b["room_id"], "Unknown room"),
+             "hour": b["hour"]}
+            for b in sorted(bookings_res.json(), key=lambda b: (b["hour"], b["room_id"]))
+        ]
+    }
+
+
+# destructive_hint=True: this removes something, so clients should ask first.
+# idempotent_hint=True: cancelling the same id twice changes nothing more.
+@mcp.tool(annotations=ToolAnnotations(
+    read_only_hint=False, destructive_hint=True, idempotent_hint=True))
+async def cancel_booking(booking_id: int) -> dict:
+    """Cancel one booking. This can't be undone.
+
+    Get booking_id from book_room or find_bookings. It is not a room id.
+    """
+    unknown = ("The booking may or may not have been cancelled. "
+               "Use find_bookings to check before trying again.")
+    try:
+        res = await api.delete(f"/bookings/{booking_id}")
+    except httpx2.ConnectError as exc:
+        raise ToolError("Couldn't connect to the booking system. "
+                        "Nothing was cancelled.") from exc
+    except httpx2.HTTPError as exc:
+        log.warning("cancel outcome unknown: %s", exc)
+        raise ToolError(unknown) from exc
+
+    if res.status_code == 404:
+        raise ToolError(f"No booking has id {booking_id}. It may already be "
+                        "cancelled. Use find_bookings to see current bookings.")
+    if res.status_code >= 500:
+        raise ToolError(unknown)
+    if res.is_error:
+        raise ToolError(f"The cancellation was rejected (HTTP {res.status_code}). "
+                        "Nothing was cancelled.")
+
+    log.info("cancelled booking %s", booking_id)
+    return {"cancelled_booking_id": booking_id}
 
 
 if __name__ == "__main__":
